@@ -1,0 +1,382 @@
+// Skycrest Rings — flight, rings, fuel, crashes and the chase camera.
+// Arcade flight: throttle sets speed, pitch and bank steer, banking turns
+// the plane. Rings pay score and fuel; terrain, sea and an empty tank end
+// the run. An autopilot flies the screenshot scenes.
+SKY.Game = function (opts) {
+  var scene = opts.scene;
+  var camera = opts.camera;
+  var world = opts.world;
+  var plane = opts.plane;
+  var hud = opts.hud;
+  var input = opts.input;
+  var audio = opts.audio;
+  var C = SKY.Config;
+
+  var mode = 'menu'; // menu | flying | paused | over
+  var pos = new THREE.Vector3();
+  var yaw = 0, pitch = 0, roll = 0;
+  var speed = 0, throttle = 0;
+  var fuel = C.fuelMax;
+  var score = 0, ringsHit = 0, lap = 1, lapTime = 0, time = 0;
+  var boosting = false;
+  var grounded = false;
+  var autopilot = false;
+  var best = 0;
+  var crashT = 0;
+  var menuAngle = 0;
+  var fireball = null;
+  var shake = 0;
+  var shot = null;
+
+  var forward = new THREE.Vector3();
+  var camTarget = new THREE.Vector3();
+  var camPos = new THREE.Vector3();
+  var upVec = new THREE.Vector3();
+  var tmpVec = new THREE.Vector3();
+
+  function wrapAngle(a) {
+    while (a > Math.PI) a -= Math.PI * 2;
+    while (a < -Math.PI) a += Math.PI * 2;
+    return a;
+  }
+
+  function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+  function runwayStart() {
+    pos.set(C.runway.x - C.runway.length / 2 + 20, C.runway.height + 1.6, C.runway.z);
+    yaw = Math.PI / 2; // down the runway, east
+    pitch = 0; roll = 0;
+    speed = 0; throttle = 0;
+    grounded = true;
+  }
+
+  function resetRun() {
+    fuel = C.fuelMax;
+    score = 0; ringsHit = 0; lap = 1; lapTime = 0; time = 0;
+    world.rings.forEach(function (r) { r.passed = false; });
+    if (fireball) { scene.remove(fireball); fireball = null; }
+    plane.group.visible = true;
+    runwayStart();
+  }
+
+  function currentRing() {
+    return world.rings[ringsHit % world.rings.length];
+  }
+
+  function startFlying() {
+    resetRun();
+    mode = 'flying';
+    hud.hideScreens();
+    hud.toast('Fly through the gold ring!', 2200);
+    audio.init();
+  }
+
+  function pauseGame() {
+    if (mode !== 'flying') return;
+    mode = 'paused';
+    hud.showPause();
+    audio.setEngine(0, false, false);
+  }
+
+  function resumeGame() {
+    if (mode !== 'paused') return;
+    mode = 'flying';
+    hud.hideScreens();
+  }
+
+  function crash(reason) {
+    if (mode !== 'flying') return;
+    mode = 'over';
+    crashT = 0;
+    shake = 1;
+    audio.crash();
+    audio.setEngine(0, false, false);
+    plane.group.visible = false;
+    fireball = new THREE.Mesh(
+      new THREE.SphereGeometry(3.2, 12, 10),
+      new THREE.MeshBasicMaterial({ color: 0xff7722, transparent: true, opacity: 0.9 })
+    );
+    fireball.position.copy(pos);
+    scene.add(fireball);
+    if (score > best) best = score;
+    hud.showOver({
+      score: score,
+      rings: ringsHit + (lap - 1) * world.rings.length,
+      ringsTotal: world.rings.length,
+      laps: lap,
+      time: time,
+      best: best,
+      reason: reason,
+    });
+  }
+
+  function collectRing(ring) {
+    ring.passed = true;
+    ringsHit++;
+    score += C.ringScore;
+    fuel = Math.min(C.fuelMax, fuel + C.fuelPerRing);
+    audio.ring();
+    if (ringsHit >= world.rings.length) {
+      var bonus = C.lapBonus + Math.max(0, Math.round((300 - lapTime) * 2));
+      score += bonus;
+      hud.toast('COURSE COMPLETE! +' + bonus + ' — LAP ' + (lap + 1), 2600);
+      audio.lap();
+      lap++;
+      lapTime = 0;
+      ringsHit = 0;
+      world.rings.forEach(function (r) { r.passed = false; });
+    } else {
+      hud.toast('RING ' + ringsHit + ' / ' + world.rings.length + '  +100', 1400);
+    }
+  }
+
+  function autopilotInputs() {
+    var ring = currentRing();
+    tmpVec.copy(ring.centre).sub(pos);
+    var dist = tmpVec.length();
+    tmpVec.normalize();
+    var desiredYaw = Math.atan2(tmpVec.x, tmpVec.z);
+    var desiredPitch = Math.asin(clamp(tmpVec.y, -1, 1));
+    var rollIn = clamp(wrapAngle(desiredYaw - yaw) * 1.4, -1, 1);
+    var pitchIn = clamp((desiredPitch - pitch) * 2.2, -1, 1);
+    return { pitch: pitchIn, roll: rollIn, throttle: dist > 120 ? 0.72 : 0.55 };
+  }
+
+  function step(dt) {
+    if (mode === 'menu') {
+      menuAngle += dt * 0.12;
+      plane.propeller.rotation.z += dt * 0.5;
+      return;
+    }
+    if (mode === 'paused' || mode === 'over') {
+      if (mode === 'over' && fireball) {
+        crashT += dt;
+        var s = 1 + crashT * 7;
+        fireball.scale.set(s, s, s);
+        fireball.material.opacity = Math.max(0, 0.9 - crashT * 0.8);
+        if (crashT > 1.2) { scene.remove(fireball); fireball = null; }
+      }
+      return;
+    }
+
+    // --- flying ---
+    time += dt;
+    lapTime += dt;
+
+    var pitchIn, rollIn;
+    if (autopilot) {
+      var auto = autopilotInputs();
+      pitchIn = auto.pitch;
+      rollIn = auto.roll;
+      throttle = auto.throttle;
+    } else {
+      pitchIn = input.pitchInput();
+      rollIn = input.rollInput();
+      if (input.throttleUp()) throttle += C.throttleRate * dt;
+      if (input.throttleDown()) throttle -= C.throttleRate * dt;
+      throttle = clamp(throttle, 0.15, 1);
+    }
+    boosting = input.boost() && fuel > 0 && !autopilot;
+    if (boosting) throttle = Math.min(1, throttle + 0.2 * dt);
+
+    var targetSpeed = throttle * C.maxSpeed * (boosting ? C.boostMultiplier : 1);
+    speed += (targetSpeed - speed) * Math.min(1, dt * 0.8);
+
+    var targetPitch = pitchIn * C.maxPitch;
+    var targetRoll = rollIn * C.maxRoll;
+    pitch += (targetPitch - pitch) * Math.min(1, dt * 3.5);
+    roll += (targetRoll - roll) * Math.min(1, dt * 3.5);
+    yaw -= roll * C.turnFactor * dt;
+
+    forward.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
+    pos.addScaledVector(forward, speed * dt);
+    if (speed < C.minSpeed) pos.y -= (C.minSpeed - speed) * 0.35 * dt;
+    if (pos.y > 320) pos.y = 320;
+
+    // Takeoff roll: stay on the strip until fast enough to lift.
+    var ground = world.heightAt(pos.x, pos.z);
+    if (grounded) {
+      pos.y = C.runway.height + 1.6;
+      if (speed > 32 && pitch > 0.04) grounded = false;
+    }
+
+    // Fuel: throttle and boost burn it, rings pay it back.
+    var drain = C.fuelDrainBase + throttle * C.fuelDrainThrottle + (boosting ? C.fuelDrainBoost : 0);
+    fuel -= drain * dt;
+    if (fuel <= 0) {
+      fuel = 0;
+      throttle = 0.15;
+      if (Math.floor(time * 2) % 2 === 0) hud.toast('OUT OF FUEL — GLIDE!', 700);
+    }
+
+    // Rings.
+    var ring = currentRing();
+    if (pos.distanceTo(ring.centre) < C.ringRadius - 1) collectRing(ring);
+
+    // Ground and sea.
+    if (!grounded) {
+      if (ground < 1 && pos.y < 1.2) crash('You ditched in the sea.');
+      else if (pos.y < ground + 1.6) crash(fuel <= 0 ? 'Out of fuel — you glided into the hills.' : 'You clipped the terrain.');
+    }
+
+    plane.propeller.rotation.z += dt * (8 + speed * 0.55);
+    audio.setEngine(throttle, boosting, true);
+  }
+
+  function placeCamera(dt, t) {
+    if (mode === 'menu') {
+      var cx = pos.x + Math.cos(menuAngle) * 17;
+      var cz = pos.z + Math.sin(menuAngle) * 17;
+      camPos.set(cx, pos.y + 5.5, cz);
+      camera.position.lerp(camPos, Math.min(1, dt * 2));
+      camera.lookAt(pos.x, pos.y + 1.2, pos.z);
+      camera.up.set(0, 1, 0);
+      return;
+    }
+    forward.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
+    var dist = shot === 'ring' ? 11.5 : 15;
+    camTarget.copy(pos).addScaledVector(forward, -dist);
+    camTarget.y += 4.4;
+    camera.position.lerp(camTarget, 1 - Math.exp(-dt * 5));
+    upVec.set(0, 1, 0).applyAxisAngle(forward, -roll * 0.45);
+    camera.up.copy(upVec);
+    tmpVec.copy(pos).addScaledVector(forward, 20);
+    tmpVec.y += 1.0;
+    camera.lookAt(tmpVec);
+    if (shake > 0) {
+      shake = Math.max(0, shake - dt * 1.8);
+      camera.position.x += (Math.random() - 0.5) * shake * 1.6;
+      camera.position.y += (Math.random() - 0.5) * shake * 1.6;
+    }
+  }
+
+  function updateHud() {
+    var ring = currentRing();
+    tmpVec.copy(ring.centre).sub(pos);
+    var dist = tmpVec.length();
+    var desiredYaw = Math.atan2(tmpVec.x, tmpVec.z);
+    var bearing = wrapAngle(desiredYaw - yaw);
+    var screen = null;
+    tmpVec.copy(ring.centre).project(camera);
+    if (tmpVec.z < 1 && Math.abs(tmpVec.x) < 1 && Math.abs(tmpVec.y) < 1) {
+      screen = {
+        x: (tmpVec.x * 0.5 + 0.5) * window.innerWidth,
+        y: (-tmpVec.y * 0.5 + 0.5) * window.innerHeight,
+      };
+    }
+    var headingDeg = ((yaw * 180 / Math.PI) % 360 + 360) % 360;
+    hud.update({
+      alt: Math.max(0, pos.y),
+      speed: speed,
+      heading: headingDeg,
+      score: score,
+      time: time,
+      ringsLeft: world.rings.length - ringsHit,
+      ringsTotal: world.rings.length,
+      fuel: fuel,
+      throttle: throttle,
+      boosting: boosting,
+      lowFuel: fuel < 25,
+      ringBearing: bearing,
+      ringDist: dist,
+      ringScreen: screen,
+    });
+  }
+
+  function updatePlaneMesh() {
+    plane.group.position.copy(pos);
+    plane.group.rotation.order = 'YXZ';
+    plane.group.rotation.y = yaw;
+    plane.group.rotation.x = -pitch;
+    plane.group.rotation.z = -roll;
+  }
+
+  // Screenshot scenes: deterministic starts, autopilot flies the plane.
+  // The plane is placed on the approach to its next ring, with the rings
+  // before it already collected, so the gold ring is ahead in frame.
+  function setShot(name) {
+    shot = name;
+    if (name === 'play') {
+      resetRun();
+      world.rings[0].passed = true;
+      world.rings[1].passed = true;
+      ringsHit = 2;
+      score = 200;
+      pos.set(330, 72, -60);
+      yaw = Math.atan2(210 - 330, 330 - (-60));
+      pitch = 0.05; roll = 0;
+      speed = 62; throttle = 0.65;
+      grounded = false;
+      autopilot = true;
+      mode = 'flying';
+      hud.hideScreens();
+    } else if (name === 'ring') {
+      resetRun();
+      for (var i = 0; i < 4; i++) world.rings[i].passed = true;
+      ringsHit = 4;
+      score = 400;
+      pos.set(-260, 102, 300);
+      yaw = Math.atan2(-390 - (-260), 200 - 300);
+      pitch = 0.02; roll = -0.2;
+      speed = 68; throttle = 0.7;
+      grounded = false;
+      autopilot = true;
+      mode = 'flying';
+      hud.hideScreens();
+    }
+    // 'start' (or anything else) leaves the menu as it is.
+  }
+
+  function handleKeys() {
+    if (input.wasPressed('KeyP')) {
+      if (mode === 'flying') pauseGame();
+      else if (mode === 'paused') resumeGame();
+    }
+    if (input.wasPressed('KeyR')) {
+      if (mode === 'flying' || mode === 'paused' || mode === 'over') {
+        audio.click();
+        startFlying();
+      }
+    }
+    if (input.wasPressed('KeyM')) audio.toggleMute();
+    if (mode === 'menu' && (input.wasPressed('Enter') || input.wasPressed('Space'))) {
+      audio.click();
+      startFlying();
+    }
+  }
+
+  runwayStart();
+  hud.showStart(0);
+
+  return {
+    get mode() { return mode; },
+    get score() { return score; },
+    get speed() { return speed; },
+    get fuel() { return fuel; },
+    get ringsHit() { return ringsHit; },
+    get yaw() { return yaw; },
+    step: step,
+    placeCamera: placeCamera,
+    updateHud: updateHud,
+    updatePlaneMesh: updatePlaneMesh,
+    startFlying: startFlying,
+    pauseGame: pauseGame,
+    resumeGame: resumeGame,
+    handleKeys: handleKeys,
+    setShot: setShot,
+    debugState: function () {
+      return {
+        mode: mode,
+        score: score,
+        speed: Math.round(speed * 10) / 10,
+        alt: Math.round(pos.y * 10) / 10,
+        heading: Math.round((((yaw * 180 / Math.PI) % 360) + 360) % 360),
+        ringsHit: ringsHit,
+        lap: lap,
+        fuel: Math.round(fuel),
+        throttle: Math.round(throttle * 100) / 100,
+        x: Math.round(pos.x), y: Math.round(pos.y), z: Math.round(pos.z),
+      };
+    },
+  };
+};
