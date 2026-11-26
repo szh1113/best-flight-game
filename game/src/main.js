@@ -49,7 +49,7 @@
 
   function frame() {
     requestAnimationFrame(frame);
-    var dt = Math.min(clock.getDelta(), 0.05);
+    var dt = Math.min(clock.getDelta(), 0.1);
     elapsed += dt;
     game.handleKeys();
     game.step(dt);

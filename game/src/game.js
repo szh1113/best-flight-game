@@ -132,6 +132,19 @@ SKY.Game = function (opts) {
   }
 
   function autopilotInputs() {
+    // Takeoff hold: just after a ?shot=takeoff start the plane is slow and
+    // low over the strip — hold the runway heading and climb gently until
+    // it is high enough to turn for the rings. Without this the
+    // autopilot banks for ring 1 at once and clips the rising ground
+    // beside the runway. The exit is on altitude alone: the plane must
+    // be well clear of the hills before it is allowed to turn.
+    if (shot === 'takeoff' && pos.y < 45) {
+      return {
+        pitch: clamp((0.12 - pitch) * 2.2, -1, 1),
+        roll: clamp(wrapAngle(Math.PI / 2 - yaw) * 1.4, -1, 1),
+        throttle: 0.85,
+      };
+    }
     var ring = currentRing();
     tmpVec.copy(ring.centre).sub(pos);
     var dist = tmpVec.length();
@@ -322,6 +335,16 @@ SKY.Game = function (opts) {
       yaw = Math.atan2(-390 - (-260), 200 - 300);
       pitch = 0.02; roll = -0.2;
       speed = 68; throttle = 0.7;
+      grounded = false;
+      autopilot = true;
+      mode = 'flying';
+      hud.hideScreens();
+    } else if (name === 'takeoff') {
+      resetRun();
+      pos.set(-20, C.runway.height + 1.6, 0);
+      yaw = Math.PI / 2;
+      pitch = 0.08; roll = 0;
+      speed = 45; throttle = 0.85;
       grounded = false;
       autopilot = true;
       mode = 'flying';
