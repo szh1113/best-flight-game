@@ -53,6 +53,7 @@ SKY.Game = function (opts) {
   function resetRun() {
     fuel = C.fuelMax;
     score = 0; ringsHit = 0; lap = 1; lapTime = 0; time = 0;
+    autopilot = false;
     world.rings.forEach(function (r) { r.passed = false; });
     if (fireball) { scene.remove(fireball); fireball = null; }
     plane.group.visible = true;
@@ -193,11 +194,13 @@ SKY.Game = function (opts) {
     if (speed < C.minSpeed) pos.y -= (C.minSpeed - speed) * 0.35 * dt;
     if (pos.y > 320) pos.y = 320;
 
-    // Takeoff roll: stay on the strip until fast enough to lift.
+    // Takeoff roll: stay on the strip until fast enough to lift. Rolling
+    // past either end of the strip leaves the plane on rough ground.
     var ground = world.heightAt(pos.x, pos.z);
     if (grounded) {
       pos.y = C.runway.height + 1.6;
       if (speed > 32 && pitch > 0.04) grounded = false;
+      if (Math.abs(pos.x - C.runway.x) > C.runway.length / 2 + 30) grounded = false;
     }
 
     // Fuel: throttle and boost burn it, rings pay it back.
