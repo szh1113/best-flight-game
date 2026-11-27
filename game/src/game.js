@@ -13,6 +13,7 @@ SKY.Game = function (opts) {
   var C = SKY.Config;
 
   var mode = 'menu'; // menu | flying | paused | over
+  var flightMode = 'rings'; // rings: the scored course · free: explore, no fuel burn
   var pos = new THREE.Vector3();
   var yaw = 0, pitch = 0, roll = 0;
   var speed = 0, throttle = 0;
@@ -20,13 +21,29 @@ SKY.Game = function (opts) {
   var score = 0, ringsHit = 0, lap = 1, lapTime = 0, time = 0;
   var boosting = false;
   var grounded = false;
+  var wasAirborne = false;
   var autopilot = false;
-  var best = 0;
+  var best = loadBest();
   var crashT = 0;
   var menuAngle = 0;
   var fireball = null;
+  var debris = [];
+  var ringRespawn = [];
   var shake = 0;
   var shot = null;
+
+  // Best score, kept on the machine between visits.
+  function loadBest() {
+    try {
+      var v = window.localStorage && window.localStorage.getItem('skycrest-best');
+      return v ? Math.max(0, parseInt(v, 10) || 0) : 0;
+    } catch (e) { return 0; }
+  }
+  function saveBest() {
+    try {
+      if (window.localStorage) window.localStorage.setItem('skycrest-best', String(best));
+    } catch (e) { /* private mode: the score just does not persist */ }
+  }
 
   var forward = new THREE.Vector3();
   var camTarget = new THREE.Vector3();
@@ -54,8 +71,12 @@ SKY.Game = function (opts) {
     fuel = C.fuelMax;
     score = 0; ringsHit = 0; lap = 1; lapTime = 0; time = 0;
     autopilot = false;
+    wasAirborne = false;
+    ringRespawn = [];
     world.rings.forEach(function (r) { r.passed = false; });
     if (fireball) { scene.remove(fireball); fireball = null; }
+    debris.forEach(function (d) { scene.remove(d.mesh); });
+    debris = [];
     plane.group.visible = true;
     runwayStart();
   }
@@ -64,11 +85,14 @@ SKY.Game = function (opts) {
     return world.rings[ringsHit % world.rings.length];
   }
 
-  function startFlying() {
+  function startFlying(flight) {
+    if (flight) flightMode = flight;
     resetRun();
     mode = 'flying';
     hud.hideScreens();
-    hud.toast('Fly through the gold ring!', 2200);
+    hud.toast(flightMode === 'free'
+      ? 'Free flight — explore the island, no fuel burn'
+      : 'Fly through the gold ring!', 2200);
     audio.init();
   }
 
@@ -99,7 +123,23 @@ SKY.Game = function (opts) {
     );
     fireball.position.copy(pos);
     scene.add(fireball);
+    // Wreckage: a few dark shards that scatter and fall, so the crash
+    // reads as a crash and not a vanishing plane.
+    var shardGeo = new THREE.TetrahedronGeometry(0.9);
+    var shardMat = new THREE.MeshLambertMaterial({ color: 0x2b2b2b });
+    for (var i = 0; i < 7; i++) {
+      var shard = new THREE.Mesh(shardGeo, shardMat);
+      shard.position.copy(pos);
+      scene.add(shard);
+      debris.push({
+        mesh: shard,
+        vel: new THREE.Vector3((Math.random() - 0.5) * 22, 6 + Math.random() * 12, (Math.random() - 0.5) * 22),
+        spin: new THREE.Vector3(Math.random() * 6 - 3, Math.random() * 6 - 3, Math.random() * 6 - 3),
+        life: 1.6,
+      });
+    }
     if (score > best) best = score;
+    saveBest();
     hud.showOver({
       score: score,
       rings: ringsHit + (lap - 1) * world.rings.length,
@@ -115,8 +155,16 @@ SKY.Game = function (opts) {
     ring.passed = true;
     ringsHit++;
     score += C.ringScore;
+    if (score > best) best = score;
     fuel = Math.min(C.fuelMax, fuel + C.fuelPerRing);
     audio.ring();
+    if (flightMode === 'free') {
+      // In free flight the ring lights up again a few seconds later, so
+      // there is always something to fly through.
+      ringRespawn.push({ ring: ring, at: time + 4 });
+      hud.toast('RING  +100', 1200);
+      return;
+    }
     if (ringsHit >= world.rings.length) {
       var bonus = C.lapBonus + Math.max(0, Math.round((300 - lapTime) * 2));
       score += bonus;
@@ -158,7 +206,7 @@ SKY.Game = function (opts) {
 
   function step(dt) {
     if (mode === 'menu') {
-      menuAngle += dt * 0.12;
+      menuAngle += dt * 0.08;
       plane.propeller.rotation.z += dt * 0.5;
       return;
     }
@@ -170,12 +218,35 @@ SKY.Game = function (opts) {
         fireball.material.opacity = Math.max(0, 0.9 - crashT * 0.8);
         if (crashT > 1.2) { scene.remove(fireball); fireball = null; }
       }
+      if (mode === 'over' && debris.length) {
+        for (var di = debris.length - 1; di >= 0; di--) {
+          var d = debris[di];
+          d.life -= dt;
+          d.vel.y -= 25 * dt;
+          d.mesh.position.addScaledVector(d.vel, dt);
+          d.mesh.rotation.x += d.spin.x * dt;
+          d.mesh.rotation.y += d.spin.y * dt;
+          d.mesh.rotation.z += d.spin.z * dt;
+          if (d.life <= 0 || d.mesh.position.y < world.heightAt(d.mesh.position.x, d.mesh.position.z)) {
+            scene.remove(d.mesh);
+            debris.splice(di, 1);
+          }
+        }
+      }
       return;
     }
 
     // --- flying ---
     time += dt;
     lapTime += dt;
+
+    // Rings that were collected in free flight light up again.
+    for (var ri = ringRespawn.length - 1; ri >= 0; ri--) {
+      if (time >= ringRespawn[ri].at) {
+        ringRespawn[ri].ring.passed = false;
+        ringRespawn.splice(ri, 1);
+      }
+    }
 
     var pitchIn, rollIn;
     if (autopilot) {
@@ -214,10 +285,30 @@ SKY.Game = function (opts) {
       pos.y = C.runway.height + 1.6;
       if (speed > 32 && pitch > 0.04) grounded = false;
       if (Math.abs(pos.x - C.runway.x) > C.runway.length / 2 + 30) grounded = false;
+      // Touchdown: land back on the strip after being airborne and the
+      // tank is filled, plus a bonus — landing becomes a decision, not
+      // just a way to crash. (Not on the takeoff roll: wasAirborne is
+      // still false until the plane has left the ground once.)
+      if (grounded && wasAirborne && speed < 12 &&
+          Math.abs(pos.x - C.runway.x) <= C.runway.length / 2 &&
+          Math.abs(pos.z - C.runway.z) <= C.runway.width / 2 + 2) {
+        fuel = C.fuelMax;
+        score += 150;
+        if (score > best) best = score;
+        hud.toast('TOUCHDOWN — REFUELLED  +150', 2000);
+        audio.ring();
+        wasAirborne = false;
+      }
+    } else {
+      wasAirborne = true;
     }
 
-    // Fuel: throttle and boost burn it, rings pay it back.
-    var drain = C.fuelDrainBase + throttle * C.fuelDrainThrottle + (boosting ? C.fuelDrainBoost : 0);
+    // Fuel: throttle and boost burn it, rings pay it back. Free flight
+    // never burns fuel — it is for exploring the island.
+    var drain = 0;
+    if (flightMode !== 'free') {
+      drain = C.fuelDrainBase + throttle * C.fuelDrainThrottle + (boosting ? C.fuelDrainBoost : 0);
+    }
     fuel -= drain * dt;
     if (fuel <= 0) {
       fuel = 0;
@@ -241,18 +332,20 @@ SKY.Game = function (opts) {
 
   function placeCamera(dt, t) {
     if (mode === 'menu') {
-      var cx = pos.x + Math.cos(menuAngle) * 17;
-      var cz = pos.z + Math.sin(menuAngle) * 17;
-      camPos.set(cx, pos.y + 5.5, cz);
+      // A wide, slow orbit: the parked plane, the strip and the island all
+      // read around the title panel instead of a wall of green.
+      var cx = pos.x + Math.cos(menuAngle) * 28;
+      var cz = pos.z + Math.sin(menuAngle) * 28;
+      camPos.set(cx, pos.y + 9, cz);
       camera.position.lerp(camPos, Math.min(1, dt * 2));
       camera.lookAt(pos.x, pos.y + 1.2, pos.z);
       camera.up.set(0, 1, 0);
       return;
     }
     forward.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
-    var dist = shot === 'ring' ? 11.5 : 15;
+    var dist = shot === 'ring' ? 10.5 : 12.5;
     camTarget.copy(pos).addScaledVector(forward, -dist);
-    camTarget.y += 4.4;
+    camTarget.y += 3.8;
     camera.position.lerp(camTarget, 1 - Math.exp(-dt * 5));
     upVec.set(0, 1, 0).applyAxisAngle(forward, -roll * 0.45);
     camera.up.copy(upVec);
@@ -285,14 +378,16 @@ SKY.Game = function (opts) {
       alt: Math.max(0, pos.y),
       speed: speed,
       heading: headingDeg,
+      pitch: pitch,
+      roll: roll,
       score: score,
       time: time,
-      ringsLeft: world.rings.length - ringsHit,
-      ringsTotal: world.rings.length,
+      ringsLeft: flightMode === 'free' ? ringsHit : world.rings.length - ringsHit,
+      ringsTotal: flightMode === 'free' ? '∞' : world.rings.length,
       fuel: fuel,
       throttle: throttle,
       boosting: boosting,
-      lowFuel: fuel < 25,
+      lowFuel: fuel < 25 && flightMode !== 'free',
       ringBearing: bearing,
       ringDist: dist,
       ringScreen: screen,
@@ -372,7 +467,7 @@ SKY.Game = function (opts) {
   }
 
   runwayStart();
-  hud.showStart(0);
+  hud.showStart(best);
 
   return {
     get mode() { return mode; },

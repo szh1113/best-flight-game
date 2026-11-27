@@ -11,7 +11,7 @@
   renderer.setSize(window.innerWidth, window.innerHeight);
 
   var scene = new THREE.Scene();
-  var camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 4000);
+  var camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.1, 4000);
   camera.position.set(140, 26, 60);
 
   var world = SKY.World.build(scene);
@@ -20,7 +20,8 @@
 
   var game;
   SKY.Hud.init({
-    onStart: function () { game.startFlying(); },
+    onStart: function () { game.startFlying('rings'); },
+    onFree: function () { game.startFlying('free'); },
     onResume: function () { game.resumeGame(); },
     onRestart: function () { game.startFlying(); },
   });

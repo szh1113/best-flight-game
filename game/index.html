@@ -10,7 +10,10 @@
   #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 
   /* --- Instruments --- */
-  #hud { position: fixed; top: 12px; left: 50%; transform: translateX(-50%);
+  #compass { position: fixed; top: 8px; left: 50%; transform: translateX(-50%);
+    z-index: 5; background: rgba(6, 18, 30, 0.55); border: 1px solid rgba(140, 200, 255, 0.3);
+    border-radius: 6px; }
+  #hud { position: fixed; top: 40px; left: 50%; transform: translateX(-50%);
     display: flex; gap: 8px; z-index: 5; }
   .inst { background: rgba(6, 18, 30, 0.62); border: 1px solid rgba(140, 200, 255, 0.35);
     border-radius: 8px; padding: 6px 12px 5px; text-align: center; min-width: 76px;
@@ -22,7 +25,7 @@
   .inst.score .value { color: #ffd75e; text-shadow: 0 0 8px rgba(255, 200, 60, 0.8); }
 
   /* --- Next-ring navigator --- */
-  #ring-nav { position: fixed; top: 86px; left: 50%; transform: translateX(-50%);
+  #ring-nav { position: fixed; top: 114px; left: 50%; transform: translateX(-50%);
     display: flex; align-items: center; gap: 10px; z-index: 5;
     background: rgba(6, 18, 30, 0.55); border: 1px solid rgba(255, 201, 60, 0.4);
     border-radius: 20px; padding: 5px 14px; }
@@ -56,6 +59,11 @@
     text-shadow: 0 0 12px rgba(255, 60, 40, 0.9); animation: blink 0.7s steps(2) infinite; }
   @keyframes blink { 50% { opacity: 0.25; } }
 
+  /* --- Attitude indicator: a real instrument, bottom right --- */
+  #attitude { position: fixed; right: 16px; bottom: 54px; z-index: 5;
+    border-radius: 50%; border: 2px solid rgba(140, 200, 255, 0.5);
+    background: rgba(6, 18, 30, 0.55); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35); }
+
   #toast { position: fixed; top: 34%; left: 50%; transform: translateX(-50%); z-index: 6;
     font-size: 26px; font-weight: 800; letter-spacing: 1px; color: #fff;
     text-shadow: 0 0 14px rgba(255, 201, 60, 0.95), 0 2px 6px rgba(0, 0, 0, 0.6);
@@ -64,6 +72,11 @@
   /* --- Screens --- */
   .screen { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center;
     justify-content: center; background: rgba(4, 12, 22, 0.45); }
+  /* On a wide screen the title panel sits to the right, so the parked
+     plane and the runway stay visible on the left of the menu. */
+  @media (min-width: 900px) {
+    #screen-start { justify-content: flex-end; padding-right: 5vw; }
+  }
   .screen.hidden { display: none; }
   .panel { background: rgba(6, 18, 30, 0.88); border: 1px solid rgba(140, 200, 255, 0.4);
     border-radius: 14px; padding: 28px 36px; text-align: center; max-width: 560px;
@@ -94,6 +107,9 @@
 <body>
 <canvas id="scene" aria-label="Skycrest Rings: fly the stunt plane through the glowing rings"></canvas>
 
+<canvas id="compass" width="360" height="26" aria-label="Compass"></canvas>
+<canvas id="attitude" width="150" height="150" aria-label="Attitude indicator"></canvas>
+
 <div id="hud">
   <div class="inst"><span class="label">ALTITUDE</span><span class="value" id="hud-alt">0 ft</span></div>
   <div class="inst"><span class="label">SPEED</span><span class="value" id="hud-spd">0 kt</span></div>
@@ -121,8 +137,9 @@
     <p class="sub">A LOW-POLY ISLAND FLIGHT GAME</p>
     <p>Fly the little stunt plane around the island and through all ten glowing
     rings, in order. Each ring pays 100 points and a splash of fuel — finish
-    the course for a time bonus, then fly a faster second lap. Mind the hills,
-    mind the sea, and mind the tank.</p>
+    the course for a time bonus, then fly a faster second lap. Low on fuel?
+    Land back on the strip to refuel and bank +150. Or take a free flight and
+    explore the island with no fuel burn.</p>
     <table class="controls">
       <tr><td>↑ ↓ ← → / WASD</td><td>Pitch and roll — bank to turn</td></tr>
       <tr><td>Shift / Ctrl</td><td>Throttle up / down</td></tr>
@@ -131,7 +148,8 @@
       <tr><td>P / R / M</td><td>Pause · Restart · Mute</td></tr>
     </table>
     <p id="start-best">First flight — good luck, pilot.</p>
-    <button class="btn" id="btn-start">FLY</button>
+    <button class="btn" id="btn-start">FLY THE RINGS</button>
+    <button class="btn ghost" id="btn-free">FREE FLIGHT</button>
   </div>
 </div>
 
