@@ -282,12 +282,12 @@ SKY.Game = function (opts) {
     speed += (targetSpeed - speed) * Math.min(1, dt * 0.8);
 
     var targetPitch = pitchIn * C.maxPitch;
-    // Takeoff assist: on the first roll out, a fast plane lifts itself —
-    // a new pilot holding only the throttle still gets airborne. Only
-    // before the first liftoff, so a landing roll is never bounced back
-    // into the air by it.
-    if (grounded && !wasAirborne && speed > 38) {
-      targetPitch = Math.max(targetPitch, 0.4 * C.maxPitch);
+    // Hands-off climb-out: with no pitch input the plane holds a gentle
+    // climb below 40 m, so a fresh takeoff never levels off at strip
+    // height into the rising ground beside the runway. A real pitch
+    // command always wins over it, so landing approaches are unaffected.
+    if (!autopilot && Math.abs(pitchIn) < 0.05 && pos.y < 40) {
+      targetPitch = Math.max(targetPitch, 0.12);
     }
     var targetRoll = rollIn * C.maxRoll;
     pitch += (targetPitch - pitch) * Math.min(1, dt * 3.5);

@@ -49,7 +49,10 @@ SKY.World = (function () {
     var dx = Math.max(Math.abs(x - runway.x) - runway.length / 2, 0);
     var dz = Math.max(Math.abs(z - runway.z) - runway.width / 2, 0);
     var dist = Math.hypot(dx, dz);
-    var blend = 1 - smooth(clamp(dist / 60, 0, 1));
+    // A wide flat apron around the airfield: the fbm hills rise right up
+    // to the strip, so a plane turning low beside the runway used to clip
+    // ground that stood higher than the strip itself.
+    var blend = 1 - smooth(clamp(dist / 100, 0, 1));
     h = h * (1 - blend) + runway.height * blend;
     return Math.max(h, -3);
   }
