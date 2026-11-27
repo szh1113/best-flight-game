@@ -54,22 +54,52 @@ SKY.World = (function () {
     return Math.max(h, -3);
   }
 
+  // A gradient sky dome, so the sky has depth instead of one flat blue:
+  // deep blue overhead fading to pale at the horizon, where it meets the fog.
+  function buildSkyDome(scene) {
+    var geo = new THREE.SphereGeometry(2600, 24, 16);
+    var pos = geo.attributes.position;
+    var colours = new Float32Array(pos.count * 3);
+    var top = new THREE.Color(C.skyTop);
+    var horizon = new THREE.Color(C.skyHorizon);
+    var col = new THREE.Color();
+    for (var i = 0; i < pos.count; i++) {
+      var t = clamp((pos.getY(i) / 2600 + 0.06) / 0.5, 0, 1);
+      col.copy(horizon).lerp(top, smooth(t));
+      colours[i * 3] = col.r; colours[i * 3 + 1] = col.g; colours[i * 3 + 2] = col.b;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colours, 3));
+    var dome = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+      vertexColors: true, side: THREE.BackSide, fog: false,
+    }));
+    dome.name = 'sky dome';
+    scene.add(dome);
+  }
+
   function buildTerrain(scene) {
-    var geo = new THREE.PlaneGeometry(1500, 1500, 100, 100);
+    var geo = new THREE.PlaneGeometry(1500, 1500, 128, 128);
     geo.rotateX(-Math.PI / 2);
     var pos = geo.attributes.position;
     var colours = new Float32Array(pos.count * 3);
     var sand = new THREE.Color(C.sand);
+    var sandDry = new THREE.Color(C.sandDry);
     var grass = new THREE.Color(C.grass);
     var grassDark = new THREE.Color(C.grassDark);
+    var grassDry = new THREE.Color(C.grassDry);
     var rock = new THREE.Color(C.rock);
     var col = new THREE.Color();
     for (var i = 0; i < pos.count; i++) {
       var x = pos.getX(i), z = pos.getZ(i);
       var h = heightAt(x, z);
       pos.setY(i, h);
-      if (h < 2.5) col.copy(sand);
-      else if (h < 26) col.copy(grass).lerp(grassDark, (h - 2.5) / 23.5);
+      // Patchy fields: a slow noise field tints the grass toward dry
+      // yellow-green in places, so the island reads as farmland, not felt.
+      var patch = fbm(x * 0.006 + 11.3, z * 0.006 + 2.9);
+      if (h < 3.5) col.copy(sand).lerp(sandDry, patch);
+      else if (h < 26) {
+        col.copy(grass).lerp(grassDark, (h - 3.5) / 22.5);
+        if (patch > 0.58) col.lerp(grassDry, (patch - 0.58) * 1.6);
+      }
       else if (h < 45) col.copy(grassDark).lerp(rock, (h - 26) / 19);
       else col.copy(rock);
       colours[i * 3] = col.r; colours[i * 3 + 1] = col.g; colours[i * 3 + 2] = col.b;
@@ -181,19 +211,22 @@ SKY.World = (function () {
 
   function buildHillsAndTrees(scene) {
     var rand = mulberry32(SEED + 23);
-    // A few bare hills rising out of the green.
-    [[-300, -280, 60, 46], [420, 300, 70, 54], [-480, 60, 55, 40], [60, 470, 48, 36], [480, -60, 42, 32]].forEach(function (h) {
+    // A few bare hills rising out of the green, squashed and varied so they
+    // read as hills, not pyramids.
+    var hillCols = [C.grassDark, 0x6a8a52, C.rock, 0x5d8a45, 0x7d8a6a];
+    [[-300, -280, 60, 46], [420, 300, 70, 54], [-480, 60, 55, 40], [60, 470, 48, 36], [480, -60, 42, 32]].forEach(function (h, hi) {
       var hill = new THREE.Mesh(
         new THREE.ConeGeometry(h[2], h[3], 9),
-        new THREE.MeshLambertMaterial({ color: C.grassDark })
+        new THREE.MeshLambertMaterial({ color: hillCols[hi % hillCols.length] })
       );
       hill.position.set(h[0], heightAt(h[0], h[1]) + h[3] / 2 - 2, h[1]);
+      hill.scale.y = 0.8;
       scene.add(hill);
     });
-    // Trees as two instanced meshes: trunks and canopies.
+    // Trees as two instanced meshes: trunks and canopies, plus low bushes.
     var spots = [];
     var tries = 0;
-    while (spots.length < 120 && tries < 3000) {
+    while (spots.length < 280 && tries < 6000) {
       tries++;
       var x = (rand() * 2 - 1) * 560;
       var z = (rand() * 2 - 1) * 560;
@@ -203,6 +236,19 @@ SKY.World = (function () {
       var dz = Math.max(Math.abs(z - runway.z) - runway.width / 2, 0);
       if (Math.hypot(dx, dz) < 42) continue;
       spots.push({ x: x, z: z, h: h, s: 0.8 + rand() * 0.7, r: rand() * Math.PI * 2 });
+    }
+    var bushSpots = [];
+    tries = 0;
+    while (bushSpots.length < 90 && tries < 3000) {
+      tries++;
+      var bx = (rand() * 2 - 1) * 540;
+      var bz = (rand() * 2 - 1) * 540;
+      var bh = heightAt(bx, bz);
+      if (bh < 4 || bh > 30) continue;
+      var bdx = Math.max(Math.abs(bx - runway.x) - runway.length / 2, 0);
+      var bdz = Math.max(Math.abs(bz - runway.z) - runway.width / 2, 0);
+      if (Math.hypot(bdx, bdz) < 42) continue;
+      bushSpots.push({ x: bx, z: bz, h: bh, s: 0.9 + rand() * 1.1 });
     }
     var trunkGeo = new THREE.CylinderGeometry(0.35, 0.55, 2.4, 6);
     var canopyGeo = new THREE.ConeGeometry(2.4, 6, 7);
@@ -230,13 +276,31 @@ SKY.World = (function () {
     if (canopies.instanceColor) canopies.instanceColor.needsUpdate = true;
     scene.add(trunks);
     scene.add(canopies);
+    var bushGeo = new THREE.SphereGeometry(1.8, 8, 6);
+    var bushMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    var bushes = new THREE.InstancedMesh(bushGeo, bushMat, bushSpots.length);
+    var bushA = new THREE.Color(0x3f7d2e), bushB = new THREE.Color(0x6a9a3c), bc = new THREE.Color();
+    bushSpots.forEach(function (s, i) {
+      e.set(0, rand() * Math.PI * 2, 0); q.setFromEuler(e);
+      v.set(s.x, s.h + 0.9 * s.s, s.z); sc.set(s.s, s.s * 0.7, s.s);
+      m.compose(v, q, sc); bushes.setMatrixAt(i, m);
+      bc.copy(bushA).lerp(bushB, rand());
+      bushes.setColorAt(i, bc);
+    });
+    bushes.instanceMatrix.needsUpdate = true;
+    if (bushes.instanceColor) bushes.instanceColor.needsUpdate = true;
+    scene.add(bushes);
   }
 
   function buildClouds(scene) {
     var rand = mulberry32(SEED + 47);
     var clouds = [];
-    var mat = new THREE.MeshLambertMaterial({ color: C.cloud });
-    for (var i = 0; i < 14; i++) {
+    for (var i = 0; i < 16; i++) {
+      // Unlit white puffs: Lambert clouds came out grey-green under the
+      // hemisphere light, so clouds are basic material, bright as the sky.
+      var mat = new THREE.MeshBasicMaterial({
+        color: C.cloud, transparent: true, opacity: 0.82 + rand() * 0.13, fog: false,
+      });
       var group = new THREE.Group();
       var puffs = 3 + Math.floor(rand() * 3);
       for (var j = 0; j < puffs; j++) {
@@ -252,6 +316,74 @@ SKY.World = (function () {
       clouds.push(group);
     }
     return clouds;
+  }
+
+  // A striped lighthouse on the west coast, and three little sailboats
+  // bobbing on the sea — landmarks that make the coast read from the air.
+  function buildLighthouse(scene) {
+    var group = new THREE.Group();
+    group.name = 'lighthouse';
+    var lx = -500, lz = -260;
+    var ly = heightAt(lx, lz);
+    var white = new THREE.MeshLambertMaterial({ color: 0xf5f2e8 });
+    var red = new THREE.MeshLambertMaterial({ color: 0xd43d2a });
+    var tower = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.4, 18, 10), white);
+    tower.position.set(lx, ly + 9, lz);
+    group.add(tower);
+    var band = new THREE.Mesh(new THREE.CylinderGeometry(2.85, 3.0, 3.4, 10), red);
+    band.position.set(lx, ly + 11, lz);
+    group.add(band);
+    var lamp = new THREE.Mesh(
+      new THREE.SphereGeometry(1.7, 10, 8),
+      new THREE.MeshBasicMaterial({ color: 0xffe9a0, fog: false })
+    );
+    lamp.position.set(lx, ly + 19.5, lz);
+    group.add(lamp);
+    var cap = new THREE.Mesh(new THREE.ConeGeometry(2.4, 2.2, 10), red);
+    cap.position.set(lx, ly + 21.5, lz);
+    group.add(cap);
+    scene.add(group);
+  }
+
+  function buildBoats(scene) {
+    var boats = [];
+    var hullMat = new THREE.MeshLambertMaterial({ color: 0x8a5a30 });
+    var sailMat = new THREE.MeshLambertMaterial({ color: 0xf5f2e8, side: THREE.DoubleSide });
+    [[360, -520, 0.6], [-560, 180, 2.4], [120, 560, 4.2]].forEach(function (b, i) {
+      var group = new THREE.Group();
+      var hull = new THREE.Mesh(new THREE.BoxGeometry(7, 1.6, 2.6), hullMat);
+      hull.position.y = 0.6;
+      group.add(hull);
+      var mast = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 7, 6),
+        new THREE.MeshLambertMaterial({ color: 0x5a4632 }));
+      mast.position.y = 4.2;
+      group.add(mast);
+      var sail = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 5.2), sailMat);
+      sail.position.set(0, 4.4, 0.4);
+      group.add(sail);
+      group.position.set(b[0], 0, b[1]);
+      group.rotation.y = b[2];
+      group.name = 'sailboat';
+      scene.add(group);
+      boats.push({ group: group, phase: i * 2.1 });
+    });
+    return boats;
+  }
+
+  // A faint pillar of gold light over the next ring, so it can be found
+  // from anywhere on the island — and it reads well in screenshots.
+  function buildRingBeam(scene) {
+    var beam = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.5, 1.5, 280, 10, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: C.ringNext, transparent: true, opacity: 0.1,
+        blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+        fog: false,
+      })
+    );
+    beam.name = 'next-ring beam';
+    scene.add(beam);
+    return beam;
   }
 
   function buildRings(scene) {
@@ -297,12 +429,16 @@ SKY.World = (function () {
     sunDisc.lookAt(0, 0, 0);
     scene.add(sunDisc);
 
+    buildSkyDome(scene);
     buildTerrain(scene);
     var sea = buildSea(scene);
     buildRunway(scene);
     buildTown(scene);
     buildHillsAndTrees(scene);
     var clouds = buildClouds(scene);
+    buildLighthouse(scene);
+    var boats = buildBoats(scene);
+    var beam = buildRingBeam(scene);
     var rings = buildRings(scene);
 
     return {
@@ -314,6 +450,13 @@ SKY.World = (function () {
           c.position.x += dt * 2.2;
           if (c.position.x > 980) c.position.x = -980;
         });
+        boats.forEach(function (b) {
+          b.group.position.y = Math.sin(t * 0.8 + b.phase) * 0.4;
+          b.group.rotation.z = Math.sin(t * 0.6 + b.phase) * 0.04;
+        });
+        var next = rings[currentRing % rings.length];
+        beam.position.set(next.centre.x, next.centre.y + 140, next.centre.z);
+        beam.material.opacity = 0.08 + Math.sin(t * 2.5) * 0.03;
         rings.forEach(function (ring, i) {
           if (i === currentRing) {
             var pulse = 1 + Math.sin(t * 4) * 0.045;

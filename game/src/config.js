@@ -51,12 +51,16 @@ SKY.Config = {
   // One sunny palette for the whole island, so terrain and sky read as one place.
   colours: {
     sky: 0x8ec3ea,
-    fog: 0x9fc8e8,
+    skyTop: 0x3f8fd2,
+    skyHorizon: 0xd8ecf7,
+    fog: 0xbddcf2,
     sea: 0x2e7fb8,
     seaDeep: 0x1d5f8f,
     sand: 0xe8d49a,
+    sandDry: 0xdcc382,
     grass: 0x6fae4e,
     grassDark: 0x4f8f3a,
+    grassDry: 0x9dbb58,
     rock: 0x8a7d6b,
     runway: 0x3c4148,
     runwayMark: 0xf2f2e8,
