@@ -1,11 +1,12 @@
 // Skycrest Rings — keyboard and mouse. Arrows or WASD fly the plane,
 // Shift/Ctrl work the throttle, Space boosts, P pauses, R restarts, M mutes.
-// The mouse steers gently: where the cursor sits relative to the middle of
-// the screen adds a little pitch and roll.
+// The mouse steers only while its button is held: steering from a parked
+// cursor used to fight the pilot — after clicking FLY the cursor sits low
+// on the screen, which pitched the plane down for the whole flight.
 SKY.Input = (function () {
   var keys = {};
   var pressed = {};
-  var mouse = { x: 0, y: 0, active: false };
+  var mouse = { x: 0, y: 0, active: false, down: false };
   var anyGesture = false;
 
   function onKeyDown(e) {
@@ -31,14 +32,20 @@ SKY.Input = (function () {
   }
 
   function onMouseDown() {
+    mouse.down = true;
     anyGesture = true;
     SKY.Audio.init();
+  }
+
+  function onMouseUp() {
+    mouse.down = false;
   }
 
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
   window.addEventListener('mousemove', onMouseMove);
   window.addEventListener('mousedown', onMouseDown);
+  window.addEventListener('mouseup', onMouseUp);
 
   function down(code) { return !!keys[code]; }
 
@@ -57,7 +64,7 @@ SKY.Input = (function () {
     var v = 0;
     if (down('ArrowUp') || down('KeyW')) v += 1;
     if (down('ArrowDown') || down('KeyS')) v -= 1;
-    if (mouse.active) v -= mouse.y * 0.55;
+    if (mouse.down) v -= mouse.y * 0.55;
     return Math.max(-1, Math.min(1, v));
   }
 
@@ -66,7 +73,7 @@ SKY.Input = (function () {
     var v = 0;
     if (down('ArrowLeft') || down('KeyA')) v -= 1;
     if (down('ArrowRight') || down('KeyD')) v += 1;
-    if (mouse.active) v += mouse.x * 0.6;
+    if (mouse.down) v += mouse.x * 0.6;
     return Math.max(-1, Math.min(1, v));
   }
 

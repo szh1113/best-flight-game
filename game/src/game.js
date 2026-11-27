@@ -85,6 +85,20 @@ SKY.Game = function (opts) {
     return world.rings[ringsHit % world.rings.length];
   }
 
+  // The ring the HUD and the world highlight: in the ring run it is the
+  // next ring of the course; in free flight it is the nearest ring still
+  // lit, since rings there can be flown in any order.
+  function nextRingIndex() {
+    if (flightMode !== 'free') return ringsHit % world.rings.length;
+    var bestIdx = 0, bestDist = Infinity;
+    world.rings.forEach(function (r, i) {
+      if (r.passed) return;
+      var d = pos.distanceTo(r.centre);
+      if (d < bestDist) { bestDist = d; bestIdx = i; }
+    });
+    return bestIdx;
+  }
+
   function startFlying(flight) {
     if (flight) flightMode = flight;
     resetRun();
@@ -268,6 +282,13 @@ SKY.Game = function (opts) {
     speed += (targetSpeed - speed) * Math.min(1, dt * 0.8);
 
     var targetPitch = pitchIn * C.maxPitch;
+    // Takeoff assist: on the first roll out, a fast plane lifts itself —
+    // a new pilot holding only the throttle still gets airborne. Only
+    // before the first liftoff, so a landing roll is never bounced back
+    // into the air by it.
+    if (grounded && !wasAirborne && speed > 38) {
+      targetPitch = Math.max(targetPitch, 0.4 * C.maxPitch);
+    }
     var targetRoll = rollIn * C.maxRoll;
     pitch += (targetPitch - pitch) * Math.min(1, dt * 3.5);
     roll += (targetRoll - roll) * Math.min(1, dt * 3.5);
@@ -285,20 +306,6 @@ SKY.Game = function (opts) {
       pos.y = C.runway.height + 1.6;
       if (speed > 32 && pitch > 0.04) grounded = false;
       if (Math.abs(pos.x - C.runway.x) > C.runway.length / 2 + 30) grounded = false;
-      // Touchdown: land back on the strip after being airborne and the
-      // tank is filled, plus a bonus — landing becomes a decision, not
-      // just a way to crash. (Not on the takeoff roll: wasAirborne is
-      // still false until the plane has left the ground once.)
-      if (grounded && wasAirborne && speed < 12 &&
-          Math.abs(pos.x - C.runway.x) <= C.runway.length / 2 &&
-          Math.abs(pos.z - C.runway.z) <= C.runway.width / 2 + 2) {
-        fuel = C.fuelMax;
-        score += 150;
-        if (score > best) best = score;
-        hud.toast('TOUCHDOWN — REFUELLED  +150', 2000);
-        audio.ring();
-        wasAirborne = false;
-      }
     } else {
       wasAirborne = true;
     }
@@ -316,14 +323,45 @@ SKY.Game = function (opts) {
       if (Math.floor(time * 2) % 2 === 0) hud.toast('OUT OF FUEL — GLIDE!', 700);
     }
 
-    // Rings.
-    var ring = currentRing();
-    if (pos.distanceTo(ring.centre) < C.ringRadius - 1) collectRing(ring);
+    // Rings: in the ring run only the next ring of the course counts;
+    // in free flight any lit ring counts, and a collected one relights.
+    if (flightMode === 'free') {
+      world.rings.forEach(function (r) {
+        if (!r.passed && pos.distanceTo(r.centre) < C.ringRadius - 1) collectRing(r);
+      });
+    } else {
+      var ring = currentRing();
+      if (pos.distanceTo(ring.centre) < C.ringRadius - 1) collectRing(ring);
+    }
 
     // Ground and sea.
     if (!grounded) {
-      if (ground < 1 && pos.y < 1.2) crash('You ditched in the sea.');
-      else if (pos.y < ground + 1.6) crash(fuel <= 0 ? 'Out of fuel — you glided into the hills.' : 'You clipped the terrain.');
+      var overStrip = Math.abs(pos.x - C.runway.x) <= C.runway.length / 2 &&
+                      Math.abs(pos.z - C.runway.z) <= C.runway.width / 2 + 2;
+      var vy = Math.sin(pitch) * speed;
+      if (overStrip && pos.y <= C.runway.height + 2.5 && vy < -0.5 && speed < 55 && Math.abs(pitch) < 0.3) {
+        // Wheels down: a slow, nose-down approach onto the strip is a
+        // landing, not a crash.
+        // (vy < 0 matters: right after liftoff the plane is climbing, so
+        // a fresh takeoff never re-grounds itself.)
+        grounded = true;
+        pos.y = C.runway.height + 1.6;
+        // Touchdown: the tank is filled and a bonus is banked, so landing
+        // is a decision, not just a way to crash. Once per landing: a
+        // touch-and-go pays once, then the plane must leave the ground
+        // again before another touchdown can pay.
+        if (wasAirborne) {
+          fuel = C.fuelMax;
+          score += 150;
+          if (score > best) best = score;
+          hud.toast('TOUCHDOWN — REFUELLED  +150', 2000);
+          audio.ring();
+          wasAirborne = false;
+        }
+      } else if (ground < 1 && pos.y < 1.2) crash('You ditched in the sea.');
+      else if (pos.y < ground + 1.6) crash(overStrip
+        ? 'Too fast — you slammed into the strip.'
+        : (fuel <= 0 ? 'Out of fuel — you glided into the hills.' : 'You clipped the terrain.'));
     }
 
     plane.propeller.rotation.z += dt * (8 + speed * 0.55);
@@ -333,12 +371,14 @@ SKY.Game = function (opts) {
   function placeCamera(dt, t) {
     if (mode === 'menu') {
       // A wide, slow orbit: the parked plane, the strip and the island all
-      // read around the title panel instead of a wall of green.
+      // read around the title panel instead of a wall of green. The camera
+      // looks at a point right of the plane, so the plane sits left of
+      // frame, clear of the panel that sits on the right.
       var cx = pos.x + Math.cos(menuAngle) * 28;
       var cz = pos.z + Math.sin(menuAngle) * 28;
       camPos.set(cx, pos.y + 9, cz);
       camera.position.lerp(camPos, Math.min(1, dt * 2));
-      camera.lookAt(pos.x, pos.y + 1.2, pos.z);
+      camera.lookAt(pos.x + Math.sin(menuAngle) * 14, pos.y + 1.2, pos.z - Math.cos(menuAngle) * 14);
       camera.up.set(0, 1, 0);
       return;
     }
@@ -360,7 +400,7 @@ SKY.Game = function (opts) {
   }
 
   function updateHud() {
-    var ring = currentRing();
+    var ring = world.rings[nextRingIndex()];
     tmpVec.copy(ring.centre).sub(pos);
     var dist = tmpVec.length();
     var desiredYaw = Math.atan2(tmpVec.x, tmpVec.z);
@@ -475,6 +515,7 @@ SKY.Game = function (opts) {
     get speed() { return speed; },
     get fuel() { return fuel; },
     get ringsHit() { return ringsHit; },
+    get nextRingIndex() { return nextRingIndex(); },
     get yaw() { return yaw; },
     step: step,
     placeCamera: placeCamera,
@@ -485,6 +526,17 @@ SKY.Game = function (opts) {
     resumeGame: resumeGame,
     handleKeys: handleKeys,
     setShot: setShot,
+    // Play-test hook: put the plane on an approach. Kept in the shipped
+    // game because the same handle is how the entry is play-tested.
+    teleport: function (x, y, z, yawDeg, spd, pitchDeg) {
+      pos.set(x, y, z);
+      yaw = yawDeg * Math.PI / 180;
+      pitch = (pitchDeg || 0) * Math.PI / 180;
+      roll = 0;
+      speed = spd;
+      throttle = 0.25;
+      grounded = false;
+    },
     debugState: function () {
       return {
         mode: mode,
@@ -496,6 +548,7 @@ SKY.Game = function (opts) {
         lap: lap,
         fuel: Math.round(fuel),
         throttle: Math.round(throttle * 100) / 100,
+        time: Math.round(time * 10) / 10,
         x: Math.round(pos.x), y: Math.round(pos.y), z: Math.round(pos.z),
       };
     },

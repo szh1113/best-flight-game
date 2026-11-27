@@ -212,8 +212,9 @@ SKY.World = (function () {
   function buildHillsAndTrees(scene) {
     var rand = mulberry32(SEED + 23);
     // A few bare hills rising out of the green, squashed and varied so they
-    // read as hills, not pyramids.
-    var hillCols = [C.grassDark, 0x6a8a52, C.rock, 0x5d8a45, 0x7d8a6a];
+    // read as hills, not pyramids. All green: a tan rock cone read as a
+    // sand pile from the air, so rock stays on the high terrain only.
+    var hillCols = [C.grassDark, 0x6a8a52, 0x5d8a45, 0x7d8a6a, 0x4f8f3a];
     [[-300, -280, 60, 46], [420, 300, 70, 54], [-480, 60, 55, 40], [60, 470, 48, 36], [480, -60, 42, 32]].forEach(function (h, hi) {
       var hill = new THREE.Mesh(
         new THREE.ConeGeometry(h[2], h[3], 9),

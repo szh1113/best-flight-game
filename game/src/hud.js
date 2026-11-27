@@ -13,7 +13,7 @@ SKY.Hud = (function () {
   function init(callbacks) {
     ['hud-alt', 'hud-spd', 'hud-hdg', 'hud-score', 'hud-time', 'hud-rings',
      'fuel-fill', 'fuel-text', 'thr-fill', 'ring-arrow', 'ring-dist',
-     'ring-marker', 'toast', 'screen-start', 'screen-pause', 'screen-over',
+     'ring-nav', 'ring-marker', 'toast', 'screen-start', 'screen-pause', 'screen-over',
      'over-score', 'over-rings', 'over-time', 'over-best', 'over-reason',
      'start-best', 'hud-fuel-warn', 'compass', 'attitude'].forEach(function (id) { el[id] = $(id); });
     compassCtx = el.compass.getContext('2d');
@@ -159,12 +159,19 @@ SKY.Hud = (function () {
     el['screen-start'].classList.add('hidden');
     el['screen-pause'].classList.add('hidden');
     el['screen-over'].classList.add('hidden');
+    // Instruments back on once a screen is gone.
+    el['ring-nav'].style.visibility = 'visible';
+    el.attitude.style.visibility = 'visible';
   }
 
   function showStart(best) {
     hideScreens();
     el['start-best'].textContent = best > 0 ? 'Best score: ' + best : 'First flight — good luck, pilot.';
     el['screen-start'].classList.remove('hidden');
+    // The title panel sits on the right: park the ring navigator and the
+    // attitude ball while the menu is up so they never collide with it.
+    el['ring-nav'].style.visibility = 'hidden';
+    el.attitude.style.visibility = 'hidden';
   }
 
   function showPause() {

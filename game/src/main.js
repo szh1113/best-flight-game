@@ -42,6 +42,7 @@
   window.__skycrest = {
     state: function () { return game.debugState(); },
     start: function () { game.startFlying(); },
+    teleport: function (x, y, z, yawDeg, spd, pitchDeg) { game.teleport(x, y, z, yawDeg, spd, pitchDeg); },
     shot: shot,
   };
 
@@ -55,7 +56,7 @@
     game.handleKeys();
     game.step(dt);
     game.updatePlaneMesh();
-    world.update(dt, elapsed, game.ringsHit);
+    world.update(dt, elapsed, game.nextRingIndex);
     game.placeCamera(dt, elapsed);
     game.updateHud();
     SKY.Input.endFrame();
